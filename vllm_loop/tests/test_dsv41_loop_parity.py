@@ -33,7 +33,7 @@ from dsv41_loop.plugin import (  # noqa: E402
     run_looped_layers,
 )
 
-R4BP_S100_CKPT = Path("/Volumes/Mover/model-work/loop/r5/warm_bundle/ckpts/r4bp_s100")
+R4BP_S100_CKPT = Path("adapters/r4bp-000200")
 
 
 def test_entry_apply_matches_mlx_reference_exact():
@@ -437,7 +437,7 @@ def test_mock_model_loopcd_changes_output_and_nonzero_loop_differs():
 
 def test_sushi_export_loader_matches_trainer_ckpt_bitwise():
     """P0-1 regression test: loading real sushi export dir matches trainer ckpt bitwise."""
-    exp_dir = Path("/Users/jasontitus/kforge-mlxtrainer/runs/loop-sft-r4-Bp/export-000100")
+    exp_dir = Path("adapters/r4bp-000200")
     if not (exp_dir.exists() and R4BP_S100_CKPT.exists()):
         pytest.skip("real R4-B'@100 export or ckpt not present")
     b_ckpt = load_loop_bundle(R4BP_S100_CKPT)
