@@ -80,3 +80,16 @@ cd dsv41-loop-friend-eval-kit
 - **Trainer Lineage:** [`jasontitus/mlx-stq-trainer`](https://github.com/jasontitus/mlx-stq-trainer) evolved from **[`UnstableLlama/exl3-qlora`](https://github.com/UnstableLlama/exl3-qlora)** (`068f586c`), originally built on **Turboderp's [`ExLlamaV3`](https://github.com/turboderp-org/exllamav3)** trellis quantization codebooks and Hadamard QLoRA math.
 - **Apple Silicon Inference & Packs:** Powered by **[`beamivalice/sushi`](https://github.com/beamivalice/sushi)** ([PR `#280`](https://github.com/beamivalice/sushi/pull/280)), **`beamster`**'s `STQ-1.75bpw` and `STQ-2.7bpw` Hugging Face packs, and **LoopCD** ([`arXiv:2610.02185`](https://arxiv.org/abs/2610.02185)).
 - **CUDA Full-Precision Inference:** Powered by **[`vLLM`](https://github.com/vllm-project/vllm)** via the drop-in `dsv41_loop` plugin.
+
+---
+
+## To Explore Next (Open Research Directions)
+
+### Cross-pass MoE expert routing and effective parameter coverage
+
+The loop reuses the same core layers (L24–35 in R5-A) and expert weight banks, but the routed expert selection is recomputed for each layer visit from its current hidden state. Sushi explicitly describes this in [the loop implementation and visit-aware expert prefetch design (PR #280)](https://github.com/beamivalice/sushi/pull/280); the [vLLM plugin](vllm_loop/dsv41_loop/plugin.py) similarly reruns the core with a refined input. The shared expert is separate from the dynamically selected routed experts. How much the actual selections change, and whether that contributes to the reasoning gains, remains unmeasured.
+
+- Instrument the actual accepted top-k expert IDs and routing weights, keyed by sequence, token position, core layer and pass (not speculative prefetch requests or rolled-back visits). Start with Sushi and cross-check vLLM.
+- On identical teacher-forced token sequences, compare depths T=2 and T=3 (then deeper supported passes): per-layer/pass Jaccard overlap, retained/replaced expert fraction, cumulative distinct (layer, expert) pairs per token and weighted routing divergence. Separate prompt prefill from decode, and compare easy vs. hard problems and base/control vs. trained loop adapters. Report uncertainty across independent problems.
+- Run a matched-depth inference ablation that forces later visits to reuse pass-0 expert IDs while recomputing their routing weights; optionally freeze the weights too as a separate control. Keep the recurrent state, adapters and attention/cache semantics unchanged. Compare held-out solve rate, generated tokens and latency against ordinary dynamic routing, with LoopCD off initially.
+- On SSD-streamed runs, record actual expert-cache hits/misses and bytes read separately from unique experts selected. Test whether cross-pass routing diversity predicts quality gains or additional I/O cost; distinct expert coverage is not by itself evidence of useful computation.
