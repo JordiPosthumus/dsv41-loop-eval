@@ -444,13 +444,13 @@ if [ "$BACKEND" = "endpoint" ]; then
     mkdir -p "$out_dir"
     log "Evaluating live endpoint $EP_URL [$arm_name] (effort=$eff, suite=$SUITE, concurrency=$EP_CONC)..."
     t0=$(date +%s)
-    "$PY" "$LCB_EVAL" --server "$EP_URL" "${API_BASE_FLAG[@]}" --problems "$PROBS" --ids "$ACTIVE_IDS_FILE" \
+    "$PY" "$LCB_EVAL" --server "$EP_URL" ${API_BASE_FLAG[@]+"${API_BASE_FLAG[@]}"} --problems "$PROBS" --ids "$ACTIVE_IDS_FILE" \
       --arm "$arm_name" --effort "$eff" --max-tokens "$MAX_TOKENS" --concurrency "$EP_CONC" \
       --request-timeout 10800 --retries 2 --out "$out_dir"
     rc=$?
     if [ "$rc" = 3 ]; then
       log "Retrying incomplete items for $arm_name..."
-      "$PY" "$LCB_EVAL" --server "$EP_URL" "${API_BASE_FLAG[@]}" --problems "$PROBS" --ids "$ACTIVE_IDS_FILE" \
+      "$PY" "$LCB_EVAL" --server "$EP_URL" ${API_BASE_FLAG[@]+"${API_BASE_FLAG[@]}"} --problems "$PROBS" --ids "$ACTIVE_IDS_FILE" \
         --arm "$arm_name" --effort "$eff" --max-tokens "$MAX_TOKENS" --concurrency "$EP_CONC" \
         --request-timeout 10800 --retries 2 --out "$out_dir"
       rc=$?
