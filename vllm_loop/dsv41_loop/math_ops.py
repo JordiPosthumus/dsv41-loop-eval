@@ -31,6 +31,7 @@ def entry_apply(
     b: torch.Tensor,
     *,
     zero_short_circuit: bool = False,
+    delta_rms_match: bool = False,
 ) -> torch.Tensor:
     """WorkspaceEntry per hyper-connection stream.
 
@@ -43,6 +44,7 @@ def entry_apply(
         zero_short_circuit: When True (offline/test only), check `count_nonzero` on
             `gs`/`gm`. Hot runtime callers should check precomputed `ew.is_zero`
             instead to avoid GPU->CPU syncs.
+        delta_rms_match: When True, scales `delta` to `anchor` stream RMS and gates by `tanh(gm)`.
 
     Returns:
         `[T, hc, D]` in `anchor.dtype` (fp32 internally, rounded once).
@@ -63,7 +65,11 @@ def entry_apply(
     s_hat = ns * (rms_af / _rms(ns))
     pair = torch.cat((ns, na), dim=-1)
     delta = torch.matmul(torch.matmul(pair, a), b)
-    out = af + torch.tanh(gs) * (s_hat - af) + gm * delta
+    if delta_rms_match:
+        gm_term = torch.tanh(gm) * (delta * (rms_af / _rms(delta)))
+    else:
+        gm_term = gm * delta
+    out = af + torch.tanh(gs) * (s_hat - af) + gm_term
     return out.to(anchor.dtype)
 
 
@@ -181,16 +187,18 @@ class WorkspaceEntryWeights:
             is_zero=self.is_zero,
         )
 
-    def anchor_only(self) -> WorkspaceEntryWeights:
-        """Exact match to `exl3_mlx.loop.anchor_only_loop`: zero `gs` and state-reading `a[:D]`."""
+    def anchor_only(self, *, delta_rms_match: bool = False) -> WorkspaceEntryWeights:
+        """Exact match to `exl3_mlx.loop.anchor_only_loop`: zero `gs` and state-reading `a[:D]`
+        (and zero `gm` when `delta_rms_match=True` to avoid scale-invariant RMS re-inflation)."""
         d = self.gs.shape[-1]
         a_anc = self.a.clone()
         a_anc[:d, :].zero_()
         gs_zero = torch.zeros_like(self.gs)
-        is_zero = bool(torch.count_nonzero(self.gm) == 0)
+        gm_anc = torch.zeros_like(self.gm) if delta_rms_match else self.gm.clone()
+        is_zero = True if delta_rms_match else bool(torch.count_nonzero(gm_anc) == 0)
         return WorkspaceEntryWeights(
             gs=gs_zero,
-            gm=self.gm.clone(),
+            gm=gm_anc,
             a=a_anc,
             b=self.b.clone(),
             is_zero=is_zero,
@@ -251,6 +259,7 @@ class LoopAdapterBundle:
     entries: dict[int, WorkspaceEntryWeights]  # keys: 1 .. passes-1
     core_lora: dict[int, LayerLoRA]            # layer_id -> LayerLoRA
     coda_lora: dict[int, LayerLoRA]            # layer_id -> LayerLoRA
+    delta_rms_match: bool = False
 
     def entry_for_pass(self, pass_idx: int) -> WorkspaceEntryWeights:
         """Clamp `pass_idx >= passes` to `passes - 1` (depth extrapolation)."""
@@ -300,6 +309,7 @@ class LoopAdapterBundle:
             entries=z_entries,
             core_lora={L: z_layer(v) for L, v in self.core_lora.items()},
             coda_lora={L: z_layer(v) for L, v in self.coda_lora.items()},
+            delta_rms_match=self.delta_rms_match,
         )
 
 
@@ -510,6 +520,7 @@ def _load_from_trainer_loop_dir(loop_dir: Path) -> LoopAdapterBundle:
         entries=entries,
         core_lora=core_lora,
         coda_lora=coda_lora,
+        delta_rms_match=bool(spec.get("delta_rms_match", False)),
     )
 
 
@@ -552,4 +563,5 @@ def _load_from_sushi_export_dir(export_dir: Path) -> LoopAdapterBundle:
         entries=entries,
         core_lora=core_lora,
         coda_lora=coda_lora,
+        delta_rms_match=bool(meta.get("delta_rms_match", False)),
     )
