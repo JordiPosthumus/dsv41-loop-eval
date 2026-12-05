@@ -178,7 +178,10 @@ def grade_livecodebench(item: dict, code: Optional[str], timeout_s: float = 12.0
         script_path = tf.name
     try:
         per_case_to = min(3.0, timeout_s)
-        deadline = time.perf_counter() + timeout_s
+        # On macOS, sandbox-exec adds ~0.45s spawn overhead per stdin subprocess; scale total wall budget by case count
+        # while keeping per-case TLE strictly bounded by per_case_to (3.0s).
+        total_budget = max(timeout_s, len(tests) * per_case_to) if sys.platform == "darwin" else timeout_s
+        deadline = time.perf_counter() + total_budget
         for tc in tests:
             rem = deadline - time.perf_counter()
             if rem <= 0.1:
