@@ -178,7 +178,10 @@ def grade_livecodebench(item: dict, code: Optional[str], timeout_s: float = 12.0
         script_path = tf.name
     try:
         per_case_to = min(3.0, timeout_s)
-        deadline = time.perf_counter() + timeout_s
+        # On macOS, sandbox-exec adds ~0.45s spawn overhead per stdin subprocess; scale total wall budget by case count
+        # while keeping per-case TLE strictly bounded by per_case_to (3.0s).
+        total_budget = max(timeout_s, len(tests) * per_case_to) if sys.platform == "darwin" else timeout_s
+        deadline = time.perf_counter() + total_budget
         for tc in tests:
             rem = deadline - time.perf_counter()
             if rem <= 0.1:
@@ -231,11 +234,24 @@ def _auth_headers(a):
     return h
 
 
+def _apply_effort(payload: dict, effort) -> None:
+    """Attach reasoning_effort for both sushi (top-level string) and vLLM/DeepSeek-V4.1 (chat_template_kwargs)."""
+    if not effort:
+        return
+    raw = str(effort).strip().lower()
+    if raw in ("off", "none", "0", "false"):
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    elif raw.isdigit():
+        payload["chat_template_kwargs"] = {"enable_thinking": True, "reasoning_effort": int(raw)}
+    else:
+        payload["reasoning_effort"] = raw
+        payload["chat_template_kwargs"] = {"enable_thinking": True, "reasoning_effort": raw}
+
+
 def chat(server, model, prompt, a):
     payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": a.max_tokens,
                "temperature": a.temperature, "top_p": a.top_p, "seed": a.seed, "stream": False}
-    if a.effort:
-        payload["reasoning_effort"] = a.effort
+    _apply_effort(payload, a.effort)
     req = urllib.request.Request(server.rstrip("/") + "/chat/completions" if a.api_base else
                                  server.rstrip("/") + "/v1/chat/completions", data=json.dumps(payload).encode(),
                                  headers=_auth_headers(a))
@@ -358,7 +374,7 @@ def main(argv=None):
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
         code = extract_code(content, thinking=False)
-        reasoning = msg.get("reasoning_content") or ""
+        reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
         with grade_lock:  # one grader at a time: the per-problem wall-clock budget must not depend on --concurrency
             passed = grade_livecodebench(it, code)
             passed_lenient, lenient_src = lenient_pass(it, content, reasoning, passed)
